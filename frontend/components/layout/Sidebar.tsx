@@ -14,6 +14,7 @@ import {
   HiLibrary,
   HiRefresh,
   HiTrendingUp,
+  HiCog,
 } from 'react-icons/hi';
 import { useAuthStore } from '@/store/auth.store';
 import { useUiStore } from '@/store/ui.store';
@@ -102,6 +103,19 @@ export default function Sidebar() {
             </p>
             <p className="text-xs text-slate-400 truncate">{user?.email}</p>
           </div>
+          <Link
+            href="/settings"
+            onClick={closeSidebar}
+            className={clsx(
+              'w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
+              pathname === '/settings'
+                ? 'bg-primary-600 text-white'
+                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+            )}
+          >
+            <HiCog className="h-5 w-5" />
+            Configurações
+          </Link>
           <button
             onClick={handleLogout}
             className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"

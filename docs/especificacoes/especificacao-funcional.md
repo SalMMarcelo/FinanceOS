@@ -304,9 +304,13 @@ paga. O "comprometido" entra na Fase 4 da spec.
 `GET /users/profile`, `PATCH /users/profile` (nome, avatar, telefone, moeda,
 timezone, tema) e `DELETE /users/profile`.
 
-**Lacuna:** nenhuma tela consome esses endpoints. Não há página de configurações,
-o que torna `timezone`, `moedaPadrao` e `preferenciaTema` inalcançáveis pela
-interface — e, como visto em §8, o timezone não é usado nem internamente.
+Desde 23/09/2026 há uma tela de **Configurações** (rodapé do menu) com "Apagar
+todos os meus dados": recomeça do zero mantendo o login, depois de digitar
+ZERAR (`POST /users/profile/zerar-dados`).
+
+**Lacuna:** a tela ainda não edita o perfil — `timezone`, `moedaPadrao` e
+`preferenciaTema` continuam inalcançáveis pela interface (o timezone é usado em
+todo cálculo de data desde 23/09/2026, com padrão `America/Sao_Paulo`).
 
 ## 12. Resumo das lacunas, por prioridade
 

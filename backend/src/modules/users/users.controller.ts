@@ -1,9 +1,10 @@
-import { Controller, Get, Body, Patch, Delete, UseGuards } from '@nestjs/common';
+import { Controller, Get, Body, Patch, Delete, Post, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { User } from './entities/user.entity';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { ZerarDadosDto } from './dto/zerar-dados.dto';
 
 // Não existe rota para consultar outro usuário: num app financeiro pessoal
 // ninguém precisa buscar terceiros, e a rota que existia (GET /users/:id) era
@@ -24,6 +25,13 @@ export class UsersController {
     @Body() data: UpdateProfileDto,
   ) {
     return this.usersService.update(user.id, data);
+  }
+
+  // Recomeçar do zero sem perder o login. O corpo precisa trazer a palavra.
+  @Post('profile/zerar-dados')
+  @HttpCode(HttpStatus.OK)
+  async zerarDados(@CurrentUser() user: User, @Body() _dto: ZerarDadosDto) {
+    return { apagados: await this.usersService.zerarDados(user.id) };
   }
 
   @Delete('profile')

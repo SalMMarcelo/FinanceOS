@@ -329,6 +329,13 @@ status vira `concluída`.
 `GET /users/profile`, `PATCH /users/profile` (`nome`, `avatarUrl`, `telefone`,
 `moedaPadrao`, `timezone`, `preferenciaTema`), `DELETE /users/profile`.
 
+`POST /users/profile/zerar-dados` `{ "confirmacao": "ZERAR" }` — apaga todos os
+dados financeiros do usuário numa transação (contas, transações, cartões,
+faturas, parcelamentos, recorrentes, orçamentos, metas, alertas, investimentos
+e categorias próprias) e mantém o login e as categorias globais. Devolve
+`{ apagados: { <tipo>: quantidade } }`. Sem a palavra exata, 400. O log de
+auditoria fica.
+
 `GET /health` — sem autenticação, usado pelo healthcheck do Railway.
 
 ## Erros
