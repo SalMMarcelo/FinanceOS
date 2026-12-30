@@ -58,3 +58,27 @@ export function datasDasOcorrencias(regra: Regra, de: string, ate: string): stri
 
 /** Até onde as previsões vão: 12 meses depois de hoje. */
 export const fimDaJanela = (hoje: string) => somarMeses(hoje, 12);
+
+/**
+ * A que período uma ocorrência pertence: o mês (mensal), o ano (anual) ou a
+ * semana, de domingo a sábado (semanal). Duas datas no mesmo período são a
+ * mesma ocorrência — o aluguel de janeiro pago adiantado no dia 5 continua
+ * sendo o de janeiro depois que o vencimento muda para o dia 10.
+ */
+export function periodoDaOcorrencia(frequencia: Regra['frequencia'], data: string): string {
+  const d = String(data).slice(0, 10);
+  if (frequencia === 'anual') return d.slice(0, 4);
+  if (frequencia === 'mensal') return d.slice(0, 7);
+  const { ano, mes, dia } = partesDaData(d);
+  return new Date(Date.UTC(ano, mes - 1, dia - diaDaSemanaDe(d))).toISOString().slice(0, 10);
+}
+
+/**
+ * De onde as previsões partem: o começo do período de hoje, não hoje. Quem
+ * cadastra no dia 30 um aluguel que vence dia 5 precisa ver o deste mês, em
+ * atraso, para confirmar ou excluir — senão ele simplesmente não existe.
+ */
+export function inicioDaJanela(frequencia: Regra['frequencia'], hoje: string): string {
+  if (frequencia === 'semanal') return periodoDaOcorrencia('semanal', hoje);
+  return `${hoje.slice(0, 7)}-01`;
+}

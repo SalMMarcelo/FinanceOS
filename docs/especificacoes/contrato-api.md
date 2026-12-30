@@ -65,8 +65,10 @@ removido (login e cadastro respondem 400 nos erros).
 
 **Query de `GET /transactions`:** `accountId`, `categoryId`, `cardId`,
 `dataInicio`, `dataFim`, `tipo`, `confirmada` (`true` \| `false`; omitido =
-ambas), `page` (1), `limit` (20). `accountId` casa com a origem **ou** com o
-destino da transferência.
+ambas), `ordem` (`desc` padrão \| `asc`), `page` (1), `limit` (20). `accountId`
+casa com a origem **ou** com o destino da transferência. As datas filtram por
+`data` (caixa) e valem sozinhas: só `dataFim` = até essa data — é o que a tela
+usa para não listar os 12 meses de previsões das recorrências.
 
 **Resposta:** `{ data: Transaction[], total, page, limit }` ← **embrulhada**.
 Cada item traz `account`, `contaDestino` (null fora de transferência), `category` e `card`.

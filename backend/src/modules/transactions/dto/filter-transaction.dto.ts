@@ -32,6 +32,11 @@ export class FilterTransactionDto {
   @IsBoolean()
   confirmada?: boolean;
 
+  // asc: agendadas em ordem de vencimento (contas a pagar). Padrão: desc.
+  @IsOptional()
+  @IsIn(['asc', 'desc'])
+  ordem?: 'asc' | 'desc';
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()

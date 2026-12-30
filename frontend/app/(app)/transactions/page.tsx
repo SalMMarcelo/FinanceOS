@@ -42,6 +42,12 @@ function mesSeguinte(data: string): string {
   return alvo.toISOString().slice(0, 10);
 }
 
+/** Último dia do mês da data. */
+function fimDoMes(data: string): string {
+  const [ano, mes] = data.split('-').map(Number);
+  return new Date(Date.UTC(ano, mes, 0)).toISOString().slice(0, 10);
+}
+
 const tipoColors: Record<string, 'success' | 'danger' | 'info'> = {
   receita: 'success',
   despesa: 'danger',
@@ -106,6 +112,11 @@ export default function TransactionsPage() {
       const params: Record<string, string | number> = { page, limit: LIMIT };
       if (filterTipo) params.tipo = filterTipo;
       if (filterStatus) params.confirmada = filterStatus;
+      // Sem filtro de status: até o fim do mês. As recorrências preveem 12
+      // meses à frente, e listá-las todas empurrava o que aconteceu de verdade
+      // para páginas e páginas depois. Agendadas: em ordem de vencimento.
+      if (filterStatus === '') params.dataFim = fimDoMes(todayISO());
+      if (filterStatus === 'false') params.ordem = 'asc';
       const res = await api.get<PaginatedResponse<Transaction>>(
         '/transactions',
         { params }
@@ -210,10 +221,23 @@ export default function TransactionsPage() {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Excluir esta transação?')) return;
-    await api.delete(`/transactions/${id}`);
-    await loadTransactions();
+  const handleDelete = async (t: Transaction) => {
+    if (t.installmentPurchaseId) {
+      alert('Parcela não se exclui sozinha: cancele o parcelamento em Parcelamentos.');
+      return;
+    }
+    const pergunta =
+      t.recurringRuleId && !t.confirmada
+        ? `Pular "${t.descricao}" de ${formatDate(t.dataCompetencia ?? t.data)}? As outras ocorrências continuam.`
+        : 'Excluir esta transação?';
+    if (!confirm(pergunta)) return;
+    try {
+      await api.delete(`/transactions/${t.id}`);
+      await loadTransactions();
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { message?: string } } };
+      alert(e.response?.data?.message ?? 'Erro ao excluir transação');
+    }
   };
 
   const totalPages = Math.ceil(total / LIMIT);
@@ -259,7 +283,7 @@ export default function TransactionsPage() {
           ))}
           <span className="w-px bg-gray-200 mx-1" />
           {([
-            ['', 'Qualquer status'],
+            ['', 'Até o fim do mês'],
             ['true', 'Realizadas'],
             ['false', 'Agendadas'],
           ] as const).map(([status, label]) => (
@@ -330,7 +354,13 @@ export default function TransactionsPage() {
                         {t.descricao}
                         {!t.confirmada && (
                           <span className="ml-2 align-middle">
-                            <Badge variant="warning">{t.cardId ? 'Na fatura' : 'Agendada'}</Badge>
+                            {t.cardId ? (
+                              <Badge variant="warning">Na fatura</Badge>
+                            ) : String(t.data).slice(0, 10) < todayISO() ? (
+                              <Badge variant="danger">Atrasada</Badge>
+                            ) : (
+                              <Badge variant="warning">Agendada</Badge>
+                            )}
                           </span>
                         )}
                         {t.cardId && t.dataCompetencia && (
@@ -375,7 +405,7 @@ export default function TransactionsPage() {
                           </button>
                         )}
                         <button
-                          onClick={() => handleDelete(t.id)}
+                          onClick={() => handleDelete(t)}
                           className="p-1.5 rounded hover:bg-red-50 text-gray-400 hover:text-red-500 transition-colors"
                           title="Excluir"
                         >

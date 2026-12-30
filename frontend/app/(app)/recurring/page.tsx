@@ -12,7 +12,7 @@ import api from '@/lib/api';
 import { formatCurrency, formatDate, getMonthName, todayISO } from '@/lib/format';
 import { useForm } from 'react-hook-form';
 import type { Account, Card as CreditCard, Category, RecurringRule } from '@/types';
-import { HiPlus, HiTrash, HiPause, HiPlay } from 'react-icons/hi';
+import { HiPlus, HiTrash, HiPause, HiPlay, HiPencil } from 'react-icons/hi';
 
 interface RegraForm {
   tipo: 'receita' | 'despesa';
@@ -21,6 +21,7 @@ interface RegraForm {
   valorVariavel: boolean;
   frequencia: 'semanal' | 'mensal' | 'anual';
   diaDaSemana: string;
+  diaDoMes: string;
   dataInicio: string;
   dataFim: string;
   accountId: string;
@@ -50,6 +51,8 @@ export default function RecurringPage() {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // null: criando; preenchido: editando essa regra.
+  const [editando, setEditando] = useState<RecurringRule | null>(null);
 
   const { register, handleSubmit, reset, watch, formState: { errors } } = useForm<RegraForm>();
   const tipo = watch('tipo');
@@ -79,13 +82,52 @@ export default function RecurringPage() {
   }, [load]);
 
   const openModal = () => {
+    setEditando(null);
     reset({ tipo: 'despesa', frequencia: 'mensal', dataInicio: todayISO(), valorVariavel: false, diaDaSemana: '1' });
     setModalOpen(true);
+  };
+
+  const openEdit = (r: RecurringRule) => {
+    setEditando(r);
+    reset({
+      tipo: r.tipo,
+      frequencia: r.frequencia,
+      descricao: r.descricao,
+      valorEstimado: String(Number(r.valorEstimado)),
+      valorVariavel: r.valorVariavel,
+      diaDoMes: String(r.diaDoMes ?? ''),
+      diaDaSemana: String(r.diaDaSemana ?? 1),
+      dataInicio: String(r.dataInicio).slice(0, 10),
+      dataFim: r.dataFim ? String(r.dataFim).slice(0, 10) : '',
+      categoryId: r.categoryId ?? '',
+      accountId: r.accountId,
+      cardId: r.cardId ?? '',
+    });
+    setModalOpen(true);
+  };
+
+  // Só o que a API deixa mudar; tipo, frequência, conta e cartão pedem outra regra.
+  const salvarEdicao = async (r: RecurringRule, data: RegraForm) => {
+    await api.patch(`/recurring-rules/${r.id}`, {
+      descricao: data.descricao,
+      valorEstimado: parseFloat(data.valorEstimado),
+      valorVariavel: data.valorVariavel,
+      diaDoMes: r.frequencia === 'semanal' ? undefined : parseInt(data.diaDoMes, 10),
+      diaDaSemana: r.frequencia === 'semanal' ? parseInt(data.diaDaSemana, 10) : undefined,
+      dataFim: data.dataFim || null,
+      categoryId: data.categoryId || null,
+    });
   };
 
   const onSubmit = async (data: RegraForm) => {
     setSubmitting(true);
     try {
+      if (editando) {
+        await salvarEdicao(editando, data);
+        setModalOpen(false);
+        await load();
+        return;
+      }
       const noCartao = data.tipo === 'despesa' && !!data.cardId;
       // Campo a campo: o backend recusa qualquer propriedade que não conheça.
       // Dia do mês e mês do ano saem da data de início.
@@ -105,7 +147,7 @@ export default function RecurringPage() {
       setModalOpen(false);
       await load();
     } catch (err) {
-      alert(mensagemDeErro(err, 'Erro ao criar recorrência'));
+      alert(mensagemDeErro(err, editando ? 'Erro ao salvar recorrência' : 'Erro ao criar recorrência'));
     } finally {
       setSubmitting(false);
     }
@@ -113,14 +155,22 @@ export default function RecurringPage() {
 
   const alternarAtiva = async (r: RecurringRule) => {
     if (r.ativa && !confirm(`Pausar "${r.descricao}"? As previsões futuras somem; o que já aconteceu fica.`)) return;
-    await api.patch(`/recurring-rules/${r.id}`, { ativa: !r.ativa });
-    await load();
+    try {
+      await api.patch(`/recurring-rules/${r.id}`, { ativa: !r.ativa });
+      await load();
+    } catch (err) {
+      alert(mensagemDeErro(err, 'Erro ao pausar recorrência'));
+    }
   };
 
   const excluir = async (r: RecurringRule) => {
     if (!confirm(`Excluir "${r.descricao}"? As previsões futuras somem; as já confirmadas ficam.`)) return;
-    await api.delete(`/recurring-rules/${r.id}`);
-    await load();
+    try {
+      await api.delete(`/recurring-rules/${r.id}`);
+      await load();
+    } catch (err) {
+      alert(mensagemDeErro(err, 'Erro ao excluir recorrência'));
+    }
   };
 
   const categoriasDoTipo = categories.filter((c) => c.tipo === tipo || c.tipo === 'ambos');
@@ -187,6 +237,13 @@ export default function RecurringPage() {
                   </span>
                   <div className="flex gap-1">
                     <button
+                      onClick={() => openEdit(r)}
+                      className="p-1.5 rounded hover:bg-gray-100 text-gray-400 hover:text-gray-700"
+                      title="Editar"
+                    >
+                      <HiPencil className="h-4 w-4" />
+                    </button>
+                    <button
                       onClick={() => alternarAtiva(r)}
                       className="p-1.5 rounded hover:bg-gray-100 text-gray-400 hover:text-gray-700"
                       title={r.ativa ? 'Pausar' : 'Retomar'}
@@ -208,8 +265,16 @@ export default function RecurringPage() {
         )}
       </div>
 
-      <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Nova Recorrência">
+      <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title={editando ? 'Editar Recorrência' : 'Nova Recorrência'}>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+          {editando && (
+            <p className="text-sm text-gray-500">
+              {editando.tipo === 'receita' ? 'Receita' : 'Despesa'} · {descreverFrequencia(editando)} ·{' '}
+              {editando.card ? `💳 ${editando.card.nome}` : editando.account?.nome ?? 'conta'}. As previsões a partir deste
+              mês são refeitas; o que já foi confirmado fica como está.
+            </p>
+          )}
+          {!editando && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Select
               label="Tipo"
@@ -229,6 +294,7 @@ export default function RecurringPage() {
               {...register('frequencia')}
             />
           </div>
+          )}
           <Input
             label="Descrição"
             placeholder="Ex: Aluguel"
@@ -247,6 +313,30 @@ export default function RecurringPage() {
             <input type="checkbox" className="rounded border-gray-300" {...register('valorVariavel')} />
             Valor muda todo mês (luz, água): prever pela média das 3 últimas
           </label>
+          {editando ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {frequencia !== 'semanal' ? (
+                <Input
+                  label="Dia do vencimento"
+                  type="number"
+                  min="1"
+                  max="31"
+                  hint="Dia 31 cai no último dia dos meses curtos"
+                  error={errors.diaDoMes?.message}
+                  {...register('diaDoMes', {
+                    validate: (v) => (Number(v) >= 1 && Number(v) <= 31) || 'Entre 1 e 31',
+                  })}
+                />
+              ) : (
+                <Select
+                  label="Dia da semana"
+                  options={diasDaSemana.map((d, i) => ({ value: String(i), label: d }))}
+                  {...register('diaDaSemana')}
+                />
+              )}
+              <Input label="Até (opcional)" type="date" {...register('dataFim')} />
+            </div>
+          ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label={frequencia === 'semanal' ? 'A partir de' : 'Primeira vez em'}
@@ -256,27 +346,28 @@ export default function RecurringPage() {
             />
             <Input label="Até (opcional)" type="date" {...register('dataFim')} />
           </div>
-          {frequencia === 'semanal' && (
+          )}
+          {!editando && frequencia === 'semanal' && (
             <Select
               label="Dia da semana"
               options={diasDaSemana.map((d, i) => ({ value: String(i), label: d }))}
               {...register('diaDaSemana')}
             />
           )}
-          {tipo === 'despesa' && cards.length > 0 && (
+          {!editando && tipo === 'despesa' && cards.length > 0 && (
             <Select
               label="Cartão de crédito"
               options={[{ value: '', label: 'Não — sai direto da conta' }, ...cards.map((c) => ({ value: c.id, label: c.nome }))]}
               {...register('cardId')}
             />
           )}
-          {!(tipo === 'despesa' && cardId) && (
+          {!editando && !(tipo === 'despesa' && cardId) && (
             <Select
               label="Conta"
               options={[{ value: '', label: 'Selecione uma conta' }, ...accounts.map((a) => ({ value: a.id, label: a.nome }))]}
               error={errors.accountId?.message}
               {...register('accountId', {
-                validate: (v, form) => (form.tipo === 'despesa' && !!form.cardId) || !!v || 'Selecione uma conta',
+                validate: (v, form) => !!editando || (form.tipo === 'despesa' && !!form.cardId) || !!v || 'Selecione uma conta',
               })}
             />
           )}
@@ -285,10 +376,12 @@ export default function RecurringPage() {
             options={[{ value: '', label: 'Sem categoria' }, ...categoriasDoTipo.map((c) => ({ value: c.id, label: c.nome }))]}
             {...register('categoryId')}
           />
+          {!editando && (
           <p className="text-xs text-gray-500">
             As próximas ocorrências aparecem como agendadas em Transações e na projeção. Quando acontecer, confirme
             informando o valor real; para pular uma vez, exclua aquela ocorrência.
           </p>
+          )}
           <div className="flex gap-3 pt-2">
             <Button type="button" variant="secondary" fullWidth onClick={() => setModalOpen(false)}>
               Cancelar

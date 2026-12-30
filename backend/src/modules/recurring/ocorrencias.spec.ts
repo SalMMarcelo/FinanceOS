@@ -1,4 +1,4 @@
-import { datasDasOcorrencias, fimDaJanela } from './ocorrencias';
+import { datasDasOcorrencias, fimDaJanela, inicioDaJanela, periodoDaOcorrencia } from './ocorrencias';
 
 const base = { diaDoMes: null, mesDoAno: null, diaDaSemana: null, dataFim: null };
 
@@ -67,5 +67,36 @@ describe('datasDasOcorrencias', () => {
     expect(r).toHaveLength(12);
     expect(r[0]).toBe('2026-10-01');
     expect(r[11]).toBe('2027-09-01');
+  });
+});
+
+describe('periodoDaOcorrencia', () => {
+  it('mensal: dias diferentes do mesmo mês são a mesma ocorrência', () => {
+    expect(periodoDaOcorrencia('mensal', '2027-01-05')).toBe(periodoDaOcorrencia('mensal', '2027-01-10'));
+    expect(periodoDaOcorrencia('mensal', '2027-01-31')).not.toBe(periodoDaOcorrencia('mensal', '2027-02-01'));
+  });
+
+  it('anual: o ano', () => {
+    expect(periodoDaOcorrencia('anual', '2027-03-20')).toBe('2027');
+  });
+
+  it('semanal: de domingo a sábado', () => {
+    // 2027-01-03 é domingo; 2027-01-09, sábado.
+    expect(periodoDaOcorrencia('semanal', '2027-01-03')).toBe('2027-01-03');
+    expect(periodoDaOcorrencia('semanal', '2027-01-09')).toBe('2027-01-03');
+    expect(periodoDaOcorrencia('semanal', '2027-01-10')).toBe('2027-01-10');
+    // Semana que atravessa o ano.
+    expect(periodoDaOcorrencia('semanal', '2027-01-01')).toBe('2026-12-27');
+  });
+});
+
+describe('inicioDaJanela', () => {
+  it('mensal e anual: o dia 1 do mês de hoje', () => {
+    expect(inicioDaJanela('mensal', '2026-12-30')).toBe('2026-12-01');
+    expect(inicioDaJanela('anual', '2026-12-30')).toBe('2026-12-01');
+  });
+
+  it('semanal: o domingo desta semana', () => {
+    expect(inicioDaJanela('semanal', '2026-12-30')).toBe('2026-12-27');
   });
 });

@@ -5,7 +5,7 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource, Between, FindOptionsWhere } from 'typeorm';
+import { Repository, DataSource, Between, FindOptionsWhere, LessThanOrEqual, MoreThanOrEqual } from 'typeorm';
 import { Transaction } from './entities/transaction.entity';
 import { Account } from '../accounts/entities/account.entity';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
@@ -15,6 +15,7 @@ import { aplicarNoSaldo } from './saldo';
 import { sincronizarStatusDoParcelamento } from '../installments/status-parcelamento';
 import { CardInvoice } from '../card-invoices/entities/card-invoice.entity';
 import { RecurringRule } from '../recurring/entities/recurring-rule.entity';
+import { reprevisarValorVariavel } from '../recurring/valor-variavel';
 import {
   cartaoParaCompra,
   cicloDaCompra,
@@ -48,7 +49,7 @@ export class TransactionsService {
     userId: string,
     filters: FilterTransactionDto,
   ): Promise<{ data: Transaction[]; total: number; page: number; limit: number }> {
-    const { accountId, categoryId, cardId, dataInicio, dataFim, tipo, confirmada, page = 1, limit = 20 } = filters;
+    const { accountId, categoryId, cardId, dataInicio, dataFim, tipo, confirmada, ordem = 'desc', page = 1, limit = 20 } = filters;
 
     const where: FindOptionsWhere<Transaction> = { userId };
 
@@ -56,9 +57,10 @@ export class TransactionsService {
     if (cardId) where.cardId = cardId;
     if (tipo) where.tipo = tipo;
     if (confirmada !== undefined) where.confirmada = confirmada;
-    if (dataInicio && dataFim) {
-      where.data = Between(dataInicio, dataFim) as any;
-    }
+    // Só o fim: "até o fim do mês", sem as previsões de 12 meses à frente.
+    if (dataInicio && dataFim) where.data = Between(dataInicio, dataFim) as any;
+    else if (dataFim) where.data = LessThanOrEqual(dataFim) as any;
+    else if (dataInicio) where.data = MoreThanOrEqual(dataInicio) as any;
 
     // Filtrar por conta inclui as transferências que chegam nela.
     const whereFinal = accountId
@@ -67,7 +69,7 @@ export class TransactionsService {
 
     const [data, total] = await this.transactionsRepository.findAndCount({
       where: whereFinal,
-      order: { data: 'DESC', dataCriacao: 'DESC' },
+      order: ordem === 'asc' ? { data: 'ASC', dataCriacao: 'ASC' } : { data: 'DESC', dataCriacao: 'DESC' },
       skip: (page - 1) * limit,
       take: limit,
       relations: ['category', 'account', 'contaDestino', 'card'],
@@ -203,6 +205,7 @@ export class TransactionsService {
         await sincronizarStatusDoParcelamento(manager, transaction.installmentPurchaseId);
       }
       if (transaction.cardInvoiceId) await recalcularFatura(manager, transaction.cardInvoiceId);
+      if (transaction.recurringRuleId) await reprevisarValorVariavel(manager, transaction.recurringRuleId);
     });
 
     return this.findOne(id, userId);
@@ -261,6 +264,7 @@ export class TransactionsService {
           regra.datasPuladas = [...(regra.datasPuladas ?? []), data];
           await manager.save(RecurringRule, regra);
         }
+        await reprevisarValorVariavel(manager, transaction.recurringRuleId);
       }
     });
   }

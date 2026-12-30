@@ -127,6 +127,7 @@ export interface RecurringRule {
   ativa: boolean;
   accountId: string;
   cardId?: string | null;
+  categoryId?: string | null;
   account?: Account;
   card?: Card | null;
   category?: Category | null;

@@ -14,14 +14,14 @@ import { Transaction } from '../transactions/entities/transaction.entity';
 import { Account } from '../accounts/entities/account.entity';
 import { CreateRecurringDto } from './dto/create-recurring.dto';
 import { UpdateRecurringDto } from './dto/update-recurring.dto';
-import { datasDasOcorrencias, fimDaJanela } from './ocorrencias';
+import { datasDasOcorrencias, fimDaJanela, inicioDaJanela, periodoDaOcorrencia } from './ocorrencias';
+import { reprevisarValorVariavel, valorPrevisto } from './valor-variavel';
 import { hojeNoFuso, partesDaData } from '../../common/datas';
 import { cartaoParaCompra, cicloDaCompra, faturaAberta, recalcularFatura } from '../card-invoices/fatura';
 
 export type RegraComProxima = RecurringRule & { proximaOcorrencia: string | null; valorPrevisto: number };
 
 const SEIS_HORAS = 6 * 60 * 60 * 1000;
-const centavos = (v: number) => Math.round(v * 100) / 100;
 
 @Injectable()
 export class RecurringService implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -138,7 +138,7 @@ export class RecurringService implements OnApplicationBootstrap, OnApplicationSh
 
     await this.dataSource.transaction(async (manager) => {
       await manager.save(RecurringRule, regra);
-      await this.removerPrevistasFuturas(manager, regra.id, hojeNoFuso(fuso));
+      await this.removerPrevistasFuturas(manager, regra.id, inicioDaJanela(regra.frequencia, hojeNoFuso(fuso)));
       if (regra.ativa) await this.garantirOcorrencias(manager, regra, fuso);
     });
     return this.findOne(id, userId, fuso);
@@ -149,7 +149,7 @@ export class RecurringService implements OnApplicationBootstrap, OnApplicationSh
     const regra = await this.rulesRepository.findOne({ where: { id, userId } });
     if (!regra) throw new NotFoundException('Recorrência não encontrada');
     await this.dataSource.transaction(async (manager) => {
-      await this.removerPrevistasFuturas(manager, id, hojeNoFuso(fuso));
+      await this.removerPrevistasFuturas(manager, id, inicioDaJanela(regra.frequencia, hojeNoFuso(fuso)));
       await manager.remove(RecurringRule, regra);
     });
   }
@@ -157,21 +157,27 @@ export class RecurringService implements OnApplicationBootstrap, OnApplicationSh
   async garantirOcorrencias(manager: EntityManager, regra: RecurringRule, fuso?: string): Promise<void> {
     if (!regra.ativa) return;
     const hoje = hojeNoFuso(fuso);
-    const puladas = new Set(regra.datasPuladas ?? []);
-    const datas = datasDasOcorrencias(regra, hoje, fimDaJanela(hoje)).filter((d) => !puladas.has(d));
+    const periodo = (d: string) => periodoDaOcorrencia(regra.frequencia, d);
+    const inicio = inicioDaJanela(regra.frequencia, hoje);
+    const datas = datasDasOcorrencias(regra, inicio, fimDaJanela(hoje));
     if (datas.length === 0) return;
 
+    // Por período, não por data: uma ocorrência paga ou pulada continua
+    // valendo pelo mês (ou semana, ou ano) depois que o dia da regra muda.
     const existentes = await manager.find(Transaction, {
-      where: { recurringRuleId: regra.id, dataCompetencia: In(datas) as any },
-      select: ['id', 'dataCompetencia', 'confirmada', 'valor', 'cardInvoiceId'],
+      where: { recurringRuleId: regra.id, dataCompetencia: MoreThanOrEqual(inicio) as any },
+      select: ['id', 'dataCompetencia'],
     });
-    const jaExiste = new Set(existentes.map((t) => String(t.dataCompetencia).slice(0, 10)));
-    const valor = await this.valorPrevisto(manager, regra);
+    const ocupados = new Set([
+      ...existentes.map((t) => periodo(String(t.dataCompetencia))),
+      ...(regra.datasPuladas ?? []).map(periodo),
+    ]);
+    const valor = await valorPrevisto(manager, regra);
     const card = regra.cardId ? await cartaoParaCompra(manager, regra.userId, regra.cardId) : null;
     const faturas = new Set<string>();
 
     for (const data of datas) {
-      if (jaExiste.has(data)) continue;
+      if (ocupados.has(periodo(data))) continue;
       let dataCaixa = data;
       let cardInvoiceId: string | null = null;
       if (card) {
@@ -210,34 +216,18 @@ export class RecurringService implements OnApplicationBootstrap, OnApplicationSh
         .orIgnore()
         .execute();
     }
-
-    // Valor variável: a estimativa das previstas já existentes acompanha a média.
-    if (regra.valorVariavel) {
-      const desatualizadas = existentes.filter((t) => !t.confirmada && Number(t.valor) !== valor);
-      for (const t of desatualizadas) {
-        await manager.update(Transaction, t.id, { valor });
-        if (t.cardInvoiceId) faturas.add(t.cardInvoiceId);
-      }
-    }
     for (const f of faturas) await recalcularFatura(manager, f);
+    await reprevisarValorVariavel(manager, regra.id);
   }
 
-  /** Fixo: o estimado. Variável: média das 3 últimas confirmadas, ou o estimado. */
-  private async valorPrevisto(manager: EntityManager, regra: RecurringRule): Promise<number> {
-    if (!regra.valorVariavel) return Number(regra.valorEstimado);
-    const ultimas = await manager.find(Transaction, {
-      where: { recurringRuleId: regra.id, confirmada: true },
-      order: { dataCompetencia: 'DESC' },
-      take: 3,
-      select: ['valor'],
-    });
-    if (ultimas.length === 0) return Number(regra.valorEstimado);
-    return centavos(ultimas.reduce((acc, t) => acc + Number(t.valor), 0) / ultimas.length);
-  }
-
-  private async removerPrevistasFuturas(manager: EntityManager, recurringRuleId: string, hoje: string) {
+  /**
+   * Apaga as previstas a partir de `desde` — o começo do período atual, a
+   * mesma janela da geração. A deste mês em atraso ainda não aconteceu e
+   * acompanha a regra; as de meses anteriores ficam para o usuário resolver.
+   */
+  private async removerPrevistasFuturas(manager: EntityManager, recurringRuleId: string, desde: string) {
     const previstas = await manager.find(Transaction, {
-      where: { recurringRuleId, confirmada: false, dataCompetencia: MoreThanOrEqual(hoje) as any },
+      where: { recurringRuleId, confirmada: false, dataCompetencia: MoreThanOrEqual(desde) as any },
     });
     const faturas = [...new Set(previstas.map((t) => t.cardInvoiceId).filter((f): f is string => !!f))];
     await manager.remove(Transaction, previstas);
@@ -261,7 +251,7 @@ export class RecurringService implements OnApplicationBootstrap, OnApplicationSh
       regras.map(async (r) => ({
         ...r,
         proximaOcorrencia: r.ativa ? proximas.get(r.id) ?? null : null,
-        valorPrevisto: await this.valorPrevisto(this.dataSource.manager, r),
+        valorPrevisto: await valorPrevisto(this.dataSource.manager, r),
       })),
     );
   }

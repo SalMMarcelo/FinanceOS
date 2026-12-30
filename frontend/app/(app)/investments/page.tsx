@@ -157,8 +157,12 @@ export default function InvestmentsPage() {
       alert('Valor inválido');
       return;
     }
-    await api.post(`/assets/${asset.id}/cotacoes`, { preco });
-    await load();
+    try {
+      await api.post(`/assets/${asset.id}/cotacoes`, { preco });
+      await load();
+    } catch (err) {
+      alert(mensagemDeErro(err, 'Erro ao informar cotação'));
+    }
   };
 
   const totais = carteira?.totais;

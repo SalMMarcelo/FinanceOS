@@ -121,8 +121,13 @@ export default function InstallmentsPage() {
         ? `Cancelar "${i.descricao}"? As ${i.parcelasRestantes} parcelas futuras serão excluídas; as ${i.parcelasPagas} já pagas ficam.`
         : `Cancelar "${i.descricao}"? Todas as parcelas serão excluídas.`;
     if (!confirm(aviso)) return;
-    await api.delete(`/installments/${i.id}`);
-    await load();
+    try {
+      await api.delete(`/installments/${i.id}`);
+      await load();
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { message?: string } } };
+      alert(e.response?.data?.message ?? 'Erro ao cancelar parcelamento');
+    }
   };
 
   const cardId = watch('cardId');
