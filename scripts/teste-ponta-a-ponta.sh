@@ -2,7 +2,8 @@
 #
 # Teste ponta a ponta do FinanceOS: sobe um Postgres descartável em Docker,
 # aplica as migrations, inicia a API com o relógio fixo em 30/12/2026 e roda
-# backend/test/ponta-a-ponta.mjs. Desmonta tudo ao sair, passando ou não.
+# os roteiros de backend/test/ (regras de negócio e isolamento entre
+# usuários). Desmonta tudo ao sair, passando ou não.
 #
 # Uso:
 #   ./scripts/teste-ponta-a-ponta.sh
@@ -58,5 +59,10 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 
-echo "→ roteiro"
-API_URL="http://localhost:$PORTA_API/api/v1" node test/ponta-a-ponta.mjs
+export API_URL="http://localhost:$PORTA_API/api/v1"
+resultado=0
+for roteiro in test/ponta-a-ponta.mjs test/isolamento.mjs; do
+  echo "→ $roteiro"
+  node "$roteiro" || resultado=1
+done
+exit $resultado

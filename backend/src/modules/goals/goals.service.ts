@@ -11,6 +11,7 @@ import { CreateGoalDto } from './dto/create-goal.dto';
 import { UpdateGoalDto } from './dto/update-goal.dto';
 import { AddProgressDto } from './dto/add-progress.dto';
 import { comoData, diasEntre, hojeNoFuso } from '../../common/datas';
+import { garantirCategoriaDoUsuario } from '../categories/categoria-do-usuario';
 
 export interface GoalWithStats extends Goal {
   percentualProgresso: number;
@@ -50,6 +51,7 @@ export class GoalsService {
       throw new BadRequestException('dataFim deve ser posterior a dataInicio');
     }
 
+    await garantirCategoriaDoUsuario(this.goalsRepository.manager, userId, dto.categoryId);
     const goal = this.goalsRepository.create({
       ...dto,
       userId,
@@ -67,6 +69,7 @@ export class GoalsService {
   async update(id: string, userId: string, dto: UpdateGoalDto, fuso?: string): Promise<GoalWithStats> {
     const goal = await this.goalsRepository.findOne({ where: { id, userId } });
     if (!goal) throw new NotFoundException('Meta não encontrada');
+    await garantirCategoriaDoUsuario(this.goalsRepository.manager, userId, dto.categoryId);
 
     if (dto.dataFim) {
       goal.dataFim = dto.dataFim as any;

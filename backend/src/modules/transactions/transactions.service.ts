@@ -16,6 +16,7 @@ import { sincronizarStatusDoParcelamento } from '../installments/status-parcelam
 import { CardInvoice } from '../card-invoices/entities/card-invoice.entity';
 import { RecurringRule } from '../recurring/entities/recurring-rule.entity';
 import { reprevisarValorVariavel } from '../recurring/valor-variavel';
+import { garantirCategoriaDoUsuario } from '../categories/categoria-do-usuario';
 import {
   cartaoParaCompra,
   cicloDaCompra,
@@ -88,6 +89,7 @@ export class TransactionsService {
   }
 
   async create(userId: string, dto: CreateTransactionDto): Promise<Transaction> {
+    await garantirCategoriaDoUsuario(this.dataSource.manager, userId, dto.categoryId);
     if (dto.cardId) return this.criarCompraNoCartao(userId, dto);
     await this.validarContas(userId, dto, true);
 
@@ -153,6 +155,7 @@ export class TransactionsService {
     if (!transaction) throw new NotFoundException('Transação não encontrada');
 
     await this.recusarSePagamentoDeFatura(id);
+    await garantirCategoriaDoUsuario(this.dataSource.manager, userId, dto.categoryId);
 
     if (transaction.cardId) {
       if (dto.confirmada !== undefined && dto.confirmada !== transaction.confirmada) {

@@ -120,6 +120,8 @@ export class AccountsService {
   // ─── Cards ──────────────────────────────────────────────────────────────────
 
   async findAllCards(userId: string, accountId?: string): Promise<Card[]> {
+    // Conta alheia é 404, como em todo acesso pelo id — não uma lista vazia.
+    if (accountId) await this.findOneAccount(accountId, userId);
     const where: any = { userId };
     if (accountId) where.accountId = accountId;
 

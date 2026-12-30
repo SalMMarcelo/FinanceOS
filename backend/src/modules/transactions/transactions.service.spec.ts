@@ -31,6 +31,8 @@ describe('TransactionsService — efeito no saldo', () => {
     const dataSource = {
       transaction: (fn: (m: typeof manager) => unknown) => fn(manager),
       getRepository: () => faturaRepo,
+      // Categoria sempre válida: a recusa da alheia é testada em test/isolamento.mjs.
+      manager: { findOne: jest.fn().mockResolvedValue({ id: 'categoria' }) },
     };
 
     service = new TransactionsService(

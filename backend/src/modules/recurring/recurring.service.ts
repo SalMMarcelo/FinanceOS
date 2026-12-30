@@ -18,6 +18,7 @@ import { datasDasOcorrencias, fimDaJanela, inicioDaJanela, periodoDaOcorrencia }
 import { reprevisarValorVariavel, valorPrevisto } from './valor-variavel';
 import { hojeNoFuso, partesDaData } from '../../common/datas';
 import { cartaoParaCompra, cicloDaCompra, faturaAberta, recalcularFatura } from '../card-invoices/fatura';
+import { garantirCategoriaDoUsuario } from '../categories/categoria-do-usuario';
 
 export type RegraComProxima = RecurringRule & { proximaOcorrencia: string | null; valorPrevisto: number };
 
@@ -90,6 +91,7 @@ export class RecurringService implements OnApplicationBootstrap, OnApplicationSh
     if (dto.cardId && dto.tipo !== 'despesa') {
       throw new BadRequestException('No cartão de crédito só há despesa');
     }
+    await garantirCategoriaDoUsuario(this.dataSource.manager, userId, dto.categoryId);
     const inicio = partesDaData(dto.dataInicio);
 
     const id = await this.dataSource.transaction(async (manager) => {
@@ -131,6 +133,7 @@ export class RecurringService implements OnApplicationBootstrap, OnApplicationSh
   async update(id: string, userId: string, dto: UpdateRecurringDto, fuso?: string): Promise<RegraComProxima> {
     const regra = await this.rulesRepository.findOne({ where: { id, userId } });
     if (!regra) throw new NotFoundException('Recorrência não encontrada');
+    await garantirCategoriaDoUsuario(this.dataSource.manager, userId, dto.categoryId);
     Object.assign(regra, dto);
     if (regra.dataFim && String(regra.dataFim) < String(regra.dataInicio)) {
       throw new BadRequestException('A data de fim não pode ser antes do início');

@@ -13,6 +13,7 @@ import { UpdateBudgetDto } from './dto/update-budget.dto';
 import { AplicarSugestoesDto } from './dto/aplicar-sugestoes.dto';
 import { deslocarMes, hojeNoFuso, limitesDoMes, partesDaData } from '../../common/datas';
 import { ClasseDeGasto, estatisticaDaCategoria, mediana } from './sugestao';
+import { garantirCategoriaDoUsuario } from '../categories/categoria-do-usuario';
 
 export interface BudgetWithProgress extends Budget {
   // Mesmo valor que gastoRealizado; mantido porque a tela o lia quando era coluna.
@@ -92,6 +93,7 @@ export class BudgetsService {
   }
 
   async create(userId: string, dto: CreateBudgetDto): Promise<BudgetWithProgress> {
+    await garantirCategoriaDoUsuario(this.budgetsRepository.manager, userId, dto.categoryId);
     const existing = await this.budgetsRepository.findOne({
       where: { userId, categoryId: dto.categoryId, mes: dto.mes, ano: dto.ano },
     });

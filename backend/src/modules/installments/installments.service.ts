@@ -10,6 +10,7 @@ import { FilterInstallmentDto } from './dto/filter-installment.dto';
 import { aplicarNoSaldo } from '../transactions/saldo';
 import { hojeNoFuso, somarMeses } from '../../common/datas';
 import { cartaoParaCompra, cicloDaCompra, faturaAberta, recalcularFatura } from '../card-invoices/fatura';
+import { garantirCategoriaDoUsuario } from '../categories/categoria-do-usuario';
 
 export interface ResumoParcelamento {
   parcelasPagas: number;
@@ -68,6 +69,7 @@ export class InstallmentsService {
 
   async create(userId: string, dto: CreateInstallmentDto, fuso?: string): Promise<InstallmentWithStats> {
     const dataCompra = dto.dataCompra.slice(0, 10);
+    await garantirCategoriaDoUsuario(this.dataSource.manager, userId, dto.categoryId);
     if (!dto.cardId) {
       const conta = await this.accountsRepository.findOne({ where: { id: dto.accountId, userId } });
       if (!conta) throw new BadRequestException('Conta não encontrada');
@@ -155,6 +157,7 @@ export class InstallmentsService {
   async update(id: string, userId: string, dto: UpdateInstallmentDto): Promise<InstallmentWithStats> {
     const compra = await this.installmentsRepository.findOne({ where: { id, userId } });
     if (!compra) throw new NotFoundException('Parcelamento não encontrado');
+    await garantirCategoriaDoUsuario(this.dataSource.manager, userId, dto.categoryId);
 
     await this.dataSource.transaction(async (manager) => {
       const parcelas = await manager.find(Transaction, { where: { installmentPurchaseId: id } });

@@ -69,7 +69,11 @@ describe('InstallmentsService', () => {
       {
         findOne: jest.fn(async ({ where }) => (where.id === 'itau' && where.userId === userId ? { id: 'itau' } : null)),
       } as unknown as Repository<Account>,
-      { transaction: (fn: (m: typeof manager) => unknown) => fn(manager) } as unknown as DataSource,
+      {
+        transaction: (fn: (m: typeof manager) => unknown) => fn(manager),
+        // Categoria sempre válida: a recusa da alheia é testada em test/isolamento.mjs.
+        manager: { findOne: jest.fn().mockResolvedValue({ id: 'categoria' }) },
+      } as unknown as DataSource,
     );
   });
 
