@@ -158,7 +158,7 @@ prevista fora do cartão). Excluir uma ocorrência grava a data em `datasPuladas
 | GET | `/investments/transactions` | `{ data, total, page, limit }` ← **embrulhada**. Query `assetId`, `page`, `limit` (30, máx. 100) |
 | POST | `/investments/transactions` | registra e mexe no caixa da conta |
 | DELETE | `/investments/transactions/:id` | 204; desfaz no caixa. 409 se descobrir uma venda posterior |
-| POST | `/investments/cotacoes/atualizar` | busca na brapi agora: `{ atualizados, falhas }` |
+| POST | `/investments/cotacoes/atualizar` | busca agora a cotação dos ativos automáticos **de quem chama**: `{ atualizados, falhas }` (tickers). Fonte: Yahoo Finance (B3 com `.SA`; cripto em dólar × câmbio), ou brapi se houver `BRAPI_TOKEN`. `fonteCotacao = 'brapi'` significa "automática"; renda fixa e Tesouro nascem `manual` |
 | GET | `/assets?q=` | array puro; ativos do usuário e globais |
 | POST | `/assets` | `{ ticker, nome, tipo, fonteCotacao? }`; 409 se o ticker já existe |
 | POST | `/assets/:id/cotacoes` | `{ preco, data? }` (padrão hoje) — cotação manual |

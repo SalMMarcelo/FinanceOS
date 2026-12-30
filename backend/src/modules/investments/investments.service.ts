@@ -19,6 +19,7 @@ import { CotacaoDto } from './dto/cotacao.dto';
 import { FilterInvestmentTransactionDto } from './dto/filter-investment.dto';
 import { calcularPosicao, efeitoNoCaixa, Movimento, VendaMaiorQueAPosicao } from './posicao';
 import { FUSO_PADRAO, hojeNoFuso } from '../../common/datas';
+import { buscarCotacao, cotacaoDoDolar, temCotacaoAutomatica } from './cotacao';
 
 export interface PosicaoDoAtivo {
   asset: Asset;
@@ -165,7 +166,11 @@ export class InvestmentsService implements OnApplicationBootstrap, OnApplication
       await this.mexerNoCaixa(manager, conta.id, efeitoNoCaixa(salvo));
       return salvo.id;
     });
-    return this.movimentosRepository.findOneOrFail({ where: { id }, relations: ['asset', 'account'] });
+    const salvo = await this.movimentosRepository.findOneOrFail({ where: { id }, relations: ['asset', 'account'] });
+    // Ativo novo nasce com cotação, sem esperar a rodada de 6 em 6 horas.
+    // Fora da transação: a operação já está gravada, e a cotação é bônus.
+    await this.cotarSeFaltar(salvo.asset);
+    return salvo;
   }
 
   async excluirMovimento(id: string, userId: string): Promise<void> {
@@ -214,33 +219,35 @@ export class InvestmentsService implements OnApplicationBootstrap, OnApplication
   }
 
   /**
-   * Busca na brapi a cotação dos ativos marcados como 'brapi' que alguém tem
-   * em carteira. Sem BRAPI_TOKEN só os ativos de teste da brapi respondem; os
-   * demais ficam com a última cotação que tiverem (ou a informada à mão).
+   * Busca agora a cotação dos ativos automáticos em carteira — de um usuário
+   * (o botão da tela) ou de todos (a rodada de 6 em 6 horas). Ver cotacao.ts.
+   * Com userId, só os ativos dele: a resposta lista tickers, e listar os de
+   * outra pessoa contaria o que ela tem.
    */
-  async atualizarCotacoes(): Promise<{ atualizados: string[]; falhas: string[] }> {
-    const ativos = await this.assetsRepository
+  async atualizarCotacoes(userId?: string): Promise<{ atualizados: string[]; falhas: string[] }> {
+    const qb = this.assetsRepository
       .createQueryBuilder('a')
       .where("a.fonteCotacao = 'brapi'")
-      .andWhere('EXISTS (SELECT 1 FROM investment_transactions m WHERE m."assetId" = a.id)')
-      .getMany();
+      .andWhere(
+        `EXISTS (SELECT 1 FROM investment_transactions m WHERE m."assetId" = a.id${userId ? ' AND m."userId" = :userId' : ''})`,
+        userId ? { userId } : {},
+      );
+    const ativos = await qb.getMany();
     const hoje = hojeNoFuso(FUSO_PADRAO);
     const token = process.env.BRAPI_TOKEN;
+    let dolar: Promise<number | null> | undefined;
     const atualizados: string[] = [];
     const falhas: string[] = [];
     for (const a of ativos) {
-      try {
-        const url = `https://brapi.dev/api/quote/${encodeURIComponent(a.ticker)}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-        const corpo = (await res.json()) as { results?: Array<{ regularMarketPrice?: number }>; message?: string };
-        const preco = corpo.results?.[0]?.regularMarketPrice;
-        if (!res.ok || typeof preco !== 'number') throw new Error(corpo.message ?? `HTTP ${res.status}`);
-        await this.gravarCotacao(a.id, hoje, preco);
-        atualizados.push(a.ticker);
-      } catch (err) {
+      const cot = await buscarCotacao(a, { token, dolar: () => (dolar ??= cotacaoDoDolar()) });
+      if (!cot) {
         falhas.push(a.ticker);
-        this.logger.warn(`Cotação de ${a.ticker}: ${(err as Error).message}`);
+        this.logger.warn(`Sem cotação automática para ${a.ticker}`);
+        continue;
       }
+      await this.gravarCotacao(a.id, hoje, cot.preco);
+      await this.completarNome(a, cot.nome);
+      atualizados.push(a.ticker);
     }
     return { atualizados, falhas };
   }
@@ -267,7 +274,7 @@ export class InvestmentsService implements OnApplicationBootstrap, OnApplication
         ticker,
         nome: dto.nomeAtivo ?? ticker,
         tipo: dto.tipoAtivo,
-        fonteCotacao: dto.fonteCotacao ?? (dto.tipoAtivo === 'renda_fixa' ? 'manual' : 'brapi'),
+        fonteCotacao: dto.fonteCotacao ?? (temCotacaoAutomatica(dto.tipoAtivo) ? 'brapi' : 'manual'),
       }),
     );
   }
@@ -300,6 +307,23 @@ export class InvestmentsService implements OnApplicationBootstrap, OnApplication
       }
       throw err;
     }
+  }
+
+  /** Cota o ativo automático que ainda não tem cotação de hoje; falha não é erro. */
+  private async cotarSeFaltar(asset: Asset): Promise<void> {
+    if (asset.fonteCotacao !== 'brapi') return;
+    const hoje = hojeNoFuso(FUSO_PADRAO);
+    if (await this.quotesRepository.exists({ where: { assetId: asset.id, data: hoje } })) return;
+    const cot = await buscarCotacao(asset, { token: process.env.BRAPI_TOKEN });
+    if (!cot) return;
+    await this.gravarCotacao(asset.id, hoje, cot.preco);
+    await this.completarNome(asset, cot.nome);
+  }
+
+  /** Ativo cadastrado só com o ticker ganha o nome que a fonte de cotação conhece. */
+  private async completarNome(asset: Asset, nome?: string): Promise<void> {
+    if (!nome || asset.nome !== asset.ticker) return;
+    await this.assetsRepository.update(asset.id, { nome: nome.slice(0, 255) });
   }
 
   private async mexerNoCaixa(manager: EntityManager, accountId: string, delta: number) {

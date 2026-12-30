@@ -52,6 +52,8 @@ const orcA = await criar('/budgets', { categoryId: catA.id, limiteMensal: 1000, 
 const metaA = await criar('/goals', { nome: 'Viagem da Ana', valorAlvo: 30000, dataInicio: '2026-12-01', dataFim: '2027-12-01', categoryId: catA.id });
 await criar(`/goals/${metaA.id}/progress`, { valorAdicionado: 1000 });
 const movA = await criar('/investments/transactions', { accountId: corretoraA.id, tipo: 'compra', ticker: 'ANA3', tipoAtivo: 'acao', nomeAtivo: 'Ativo da Ana', fonteCotacao: 'manual', quantidade: 100, precoUnitario: 10, data: '2026-12-01' });
+// Ativo de cotação automática: o botão "atualizar cotações" do Beto não pode listá-lo.
+await criar('/investments/transactions', { accountId: corretoraA.id, tipo: 'compra', ticker: 'BBAS3', tipoAtivo: 'acao', quantidade: 10, precoUnitario: 14, data: '2026-12-02' });
 const faturasA = (await a('GET', `/card-invoices?cardId=${cartaoA.id}`)).body;
 const faturaA = (Array.isArray(faturasA) ? faturasA : faturasA.data)[0];
 
@@ -103,6 +105,10 @@ for (const p of listas) {
   const r = await b('GET', p);
   const v = vazou(r);
   check(`GET ${p} (${r.status}) não traz nada da Ana`, v.length === 0, v);
+}
+{
+  const r = await b('POST', '/investments/cotacoes/atualizar');
+  check(`POST /investments/cotacoes/atualizar (${r.status}) não lista ativos da Ana`, !r.txt.includes('BBAS3') && vazou(r).length === 0, r.body);
 }
 {
   const s = (await b('GET', '/dashboard/summary')).body;

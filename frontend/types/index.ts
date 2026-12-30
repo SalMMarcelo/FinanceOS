@@ -218,6 +218,7 @@ export interface Asset {
   ticker: string;
   nome: string;
   tipo: TipoAtivo;
+  // 'brapi' = cotação automática (Yahoo sem token; brapi com BRAPI_TOKEN).
   fonteCotacao: 'brapi' | 'manual';
   userId?: string | null;
 }

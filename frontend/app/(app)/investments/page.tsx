@@ -25,7 +25,17 @@ interface OperacaoForm {
   precoUnitario: string;
   taxas: string;
   data: string;
+  resgateTotal: boolean;
 }
+
+/**
+ * CDB, LCI e Tesouro se acompanham em reais, não em quantidade × preço. Por
+ * baixo continua sendo compra e venda: a aplicação vira R$ 1 por unidade
+ * (quantidade = valor aplicado), e a "cotação" é quanto vale cada real hoje —
+ * informar o valor atual total divide pela quantidade.
+ */
+const emReais = (tipo?: TipoAtivo) => tipo === 'renda_fixa' || tipo === 'tesouro';
+const arred = (v: number, casas: number) => Math.round(v * 10 ** casas) / 10 ** casas;
 
 const tipoOperacaoLabel: Record<InvestmentTransaction['tipo'], string> = {
   compra: 'Compra',
@@ -69,6 +79,10 @@ export default function InvestmentsPage() {
   const ticker = (watch('ticker') ?? '').trim().toUpperCase();
   const negociacao = tipo === 'compra' || tipo === 'venda';
   const ativoNovo = ticker !== '' && !ativos.some((a) => a.ticker === ticker);
+  const tipoDoAtivo = ativos.find((a) => a.ticker === ticker)?.tipo ?? (ativoNovo ? watch('tipoAtivo') : undefined);
+  const reais = emReais(tipoDoAtivo);
+  const caixa = contas.reduce((acc, c) => acc + Number(c.saldoAtual), 0);
+  const [criandoCorretora, setCriandoCorretora] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -93,7 +107,7 @@ export default function InvestmentsPage() {
   }, [load]);
 
   const openModal = () => {
-    reset({ tipo: 'compra', data: todayISO(), tipoAtivo: 'acao', accountId: contas[0]?.id ?? '' });
+    reset({ tipo: 'compra', data: todayISO(), tipoAtivo: 'acao', accountId: contas[0]?.id ?? '', resgateTotal: false });
     setModalOpen(true);
   };
 
@@ -101,6 +115,26 @@ export default function InvestmentsPage() {
     setSubmitting(true);
     try {
       const existente = ativos.find((a) => a.ticker === data.ticker.trim().toUpperCase());
+      let quantidade = negociacao ? parseFloat(data.quantidade) : undefined;
+      let precoUnitario = parseFloat(data.precoUnitario);
+      if (reais && negociacao) {
+        // O campo de preço guarda o valor em reais; ver emReais.
+        const valor = precoUnitario;
+        const posicao = carteira?.data.find((p) => p.asset.id === existente?.id);
+        if (data.tipo === 'compra') {
+          quantidade = valor;
+          precoUnitario = 1;
+        } else if (!posicao || posicao.quantidade <= 0) {
+          alert('Não há valor aplicado nesse ativo para resgatar');
+          return;
+        } else if (data.resgateTotal) {
+          quantidade = posicao.quantidade;
+          precoUnitario = arred(valor / posicao.quantidade, 6);
+        } else {
+          precoUnitario = posicao.cotacao ?? (posicao.precoMedio || 1);
+          quantidade = Math.min(arred(valor / precoUnitario, 8), posicao.quantidade);
+        }
+      }
       // Campo a campo: o backend recusa qualquer propriedade que não conheça.
       await api.post('/investments/transactions', {
         accountId: data.accountId,
@@ -109,9 +143,9 @@ export default function InvestmentsPage() {
         ticker: existente ? undefined : data.ticker.trim(),
         tipoAtivo: existente ? undefined : data.tipoAtivo,
         nomeAtivo: existente ? undefined : data.nomeAtivo || undefined,
-        quantidade: negociacao ? parseFloat(data.quantidade) : undefined,
-        precoUnitario: parseFloat(data.precoUnitario),
-        taxas: negociacao && data.taxas ? parseFloat(data.taxas) : undefined,
+        quantidade,
+        precoUnitario,
+        taxas: negociacao && !reais && data.taxas ? parseFloat(data.taxas) : undefined,
         data: data.data,
       });
       setModalOpen(false);
@@ -139,8 +173,8 @@ export default function InvestmentsPage() {
       const res = await api.post<{ atualizados: string[]; falhas: string[] }>('/investments/cotacoes/atualizar');
       if (res.data.falhas.length) {
         alert(
-          `Sem cotação automática para: ${res.data.falhas.join(', ')}.\n` +
-            'Sem token da brapi só os ativos de teste são cotados; informe a cotação à mão pelo lápis.',
+          `Não encontrei cotação para: ${res.data.falhas.join(', ')}.\n` +
+            'Confira o ticker ou informe a cotação à mão pelo lápis.',
         );
       }
       await load();
@@ -149,10 +183,15 @@ export default function InvestmentsPage() {
     }
   };
 
-  const informarCotacao = async (asset: Asset, atual: number | null) => {
-    const resposta = prompt(`Cotação de ${asset.ticker} hoje:`, atual ? String(atual) : '');
+  const informarCotacao = async (p: Carteira['data'][number]) => {
+    const { asset } = p;
+    const porValor = emReais(asset.tipo);
+    const resposta = porValor
+      ? prompt(`Quanto vale hoje o total aplicado em ${asset.ticker} (R$)?`, String(p.valorMercado))
+      : prompt(`Cotação de ${asset.ticker} hoje:`, p.cotacao ? String(p.cotacao) : '');
     if (resposta === null) return;
-    const preco = parseFloat(resposta.replace(',', '.'));
+    const valor = parseFloat(resposta.replace(/\./g, '').replace(',', '.'));
+    const preco = porValor && p.quantidade > 0 ? arred(valor / p.quantidade, 6) : valor;
     if (!(preco > 0)) {
       alert('Valor inválido');
       return;
@@ -166,6 +205,24 @@ export default function InvestmentsPage() {
   };
 
   const totais = carteira?.totais;
+
+  const criarCorretora = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    setCriandoCorretora(true);
+    try {
+      await api.post('/accounts', {
+        nome: String(form.get('nome') || 'Corretora'),
+        tipo: 'investimento',
+        saldoInicial: parseFloat(String(form.get('saldoInicial') || '0').replace(',', '.')) || 0,
+      });
+      await load();
+    } catch (err) {
+      alert(mensagemDeErro(err, 'Erro ao criar a corretora'));
+    } finally {
+      setCriandoCorretora(false);
+    }
+  };
 
   return (
     <div className="flex-1">
@@ -192,15 +249,48 @@ export default function InvestmentsPage() {
             <Spinner className="text-primary-600" />
           </div>
         ) : contas.length === 0 ? (
-          <div className="text-center py-16 text-gray-400">
-            <p className="text-4xl mb-3">📈</p>
-            <p className="font-medium">Crie primeiro uma conta do tipo &quot;investimento&quot; em Contas</p>
-            <p className="text-sm mt-1">
-              Ela é o caixa da corretora: o dinheiro entra por transferência e as compras saem dele
-            </p>
-          </div>
+          <Card>
+            <form onSubmit={criarCorretora} className="max-w-md mx-auto space-y-4 py-4">
+              <div className="text-center">
+                <p className="text-4xl mb-2">📈</p>
+                <p className="font-medium text-gray-900">Comece cadastrando sua corretora</p>
+                <p className="text-sm text-gray-500 mt-1">
+                  Ela é o caixa dos investimentos: as compras saem dele e as vendas e proventos entram nele.
+                </p>
+              </div>
+              <Input name="nome" label="Nome" placeholder="Ex: XP, NuInvest, Inter" defaultValue="Corretora" />
+              <Input
+                name="saldoInicial"
+                label="Dinheiro parado na corretora hoje (R$)"
+                type="number"
+                step="0.01"
+                min="0"
+                defaultValue="0"
+                hint="Só o saldo em caixa. Os ativos que você já tem entram depois, como compras."
+              />
+              <Button type="submit" fullWidth loading={criandoCorretora}>
+                Criar corretora
+              </Button>
+            </form>
+          </Card>
         ) : (
           <>
+            <Card>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="text-sm text-gray-500">
+                  Caixa {contas.length === 1 ? `em ${contas[0].nome}` : 'nas corretoras'}
+                </p>
+                <p className={clsx('text-xl font-bold', caixa >= 0 ? 'text-gray-900' : 'text-red-500')}>
+                  {formatCurrency(caixa)}
+                </p>
+              </div>
+              <p className="text-xs text-gray-400 mt-1">
+                {caixa < 0
+                  ? 'Negativo: as compras passaram do dinheiro que entrou. Registre o aporte como transferência da sua conta para a corretora, em Transações.'
+                  : 'Para pôr dinheiro aqui, faça uma transferência da sua conta para a corretora, em Transações.'}
+              </p>
+            </Card>
+
             {totais && carteira!.data.length > 0 && (
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <Card>
@@ -247,15 +337,22 @@ export default function InvestmentsPage() {
                         <tr key={p.asset.id} className={p.quantidade === 0 ? 'opacity-60' : ''}>
                           <td className="px-4 py-3">
                             <p className="font-medium text-gray-900">{p.asset.ticker}</p>
-                            <p className="text-xs text-gray-400">{tipoAtivoLabel[p.asset.tipo]}</p>
+                            <p className="text-xs text-gray-400 max-w-[180px] truncate">
+                              {tipoAtivoLabel[p.asset.tipo]}
+                              {p.asset.nome && p.asset.nome !== p.asset.ticker ? ` · ${p.asset.nome}` : ''}
+                            </p>
                           </td>
-                          <td className="px-4 py-3 text-right whitespace-nowrap">{formatQtd(p.quantidade)}</td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            {emReais(p.asset.tipo) ? '—' : formatQtd(p.quantidade)}
+                          </td>
                           <td className="hidden sm:table-cell px-4 py-3 text-right whitespace-nowrap">
-                            {formatCurrency(p.precoMedio)}
+                            {emReais(p.asset.tipo) ? '—' : formatCurrency(p.precoMedio)}
                           </td>
                           <td className="px-4 py-3 text-right whitespace-nowrap">
                             {p.semCotacao ? (
-                              <Badge variant="warning">sem cotação</Badge>
+                              <Badge variant="warning">{emReais(p.asset.tipo) ? 'valor não atualizado' : 'sem cotação'}</Badge>
+                            ) : emReais(p.asset.tipo) ? (
+                              <span className="text-xs text-gray-500">atualizado em {formatDate(p.dataCotacao!)}</span>
                             ) : (
                               <>
                                 {formatCurrency(p.cotacao!)}
@@ -263,9 +360,9 @@ export default function InvestmentsPage() {
                               </>
                             )}
                             <button
-                              onClick={() => informarCotacao(p.asset, p.cotacao)}
+                              onClick={() => informarCotacao(p)}
                               className="ml-1 p-1 rounded text-gray-400 hover:text-gray-700 hover:bg-gray-100 align-middle"
-                              title="Informar cotação"
+                              title={emReais(p.asset.tipo) ? 'Atualizar valor atual' : 'Informar cotação'}
                             >
                               <HiPencil className="h-3.5 w-3.5" />
                             </button>
@@ -292,14 +389,16 @@ export default function InvestmentsPage() {
                     const p = Number(m.precoUnitario);
                     const negocio = m.tipo === 'compra' || m.tipo === 'venda';
                     const total = negocio ? q * p : p;
+                    const rf = emReais(m.asset?.tipo);
+                    const rotulo = rf && m.tipo === 'compra' ? 'Aplicação' : rf && m.tipo === 'venda' ? 'Resgate' : tipoOperacaoLabel[m.tipo];
                     return (
                       <li key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm">
                         <span className="text-gray-400 w-20">{formatDate(m.data)}</span>
                         <span className="font-medium text-gray-900">{m.asset?.ticker}</span>
                         <Badge variant={m.tipo === 'venda' || m.tipo === 'taxa' ? 'default' : m.tipo === 'compra' ? 'info' : 'success'}>
-                          {tipoOperacaoLabel[m.tipo]}
+                          {rotulo}
                         </Badge>
-                        {negocio && (
+                        {negocio && !rf && (
                           <span className="text-gray-500">
                             {formatQtd(q)} × {formatCurrency(p)}
                           </span>
@@ -327,7 +426,10 @@ export default function InvestmentsPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Select
               label="Operação"
-              options={Object.entries(tipoOperacaoLabel).map(([value, label]) => ({ value, label }))}
+              options={Object.entries(tipoOperacaoLabel).map(([value, label]) => ({
+                value,
+                label: reais && value === 'compra' ? 'Aplicação' : reais && value === 'venda' ? 'Resgate' : label,
+              }))}
               {...register('tipo')}
             />
             <Select
@@ -360,9 +462,34 @@ export default function InvestmentsPage() {
                 {...register('tipoAtivo')}
               />
               <Input label="Nome (opcional)" {...register('nomeAtivo')} />
+              {reais ? (
+                <p className="sm:col-span-2 text-xs text-gray-500">
+                  Renda fixa e Tesouro são acompanhados em reais: informe o valor aplicado e, quando quiser, atualize o
+                  valor atual pelo lápis na carteira.
+                </p>
+              ) : (
+                <p className="sm:col-span-2 text-xs text-gray-500">A cotação é buscada automaticamente.</p>
+              )}
             </div>
           )}
-          {negociacao ? (
+          {negociacao && reais ? (
+            <>
+              <Input
+                label={tipo === 'compra' ? 'Valor aplicado (R$)' : 'Valor resgatado (R$)'}
+                type="number"
+                step="0.01"
+                min="0.01"
+                error={errors.precoUnitario?.message}
+                {...register('precoUnitario', { required: 'Informe o valor' })}
+              />
+              {tipo === 'venda' && (
+                <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                  <input type="checkbox" className="rounded border-gray-300" {...register('resgateTotal')} />
+                  Resgatei tudo (zera a posição)
+                </label>
+              )}
+            </>
+          ) : negociacao ? (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Input
                 label="Quantidade"

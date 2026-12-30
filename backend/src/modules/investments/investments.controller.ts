@@ -46,10 +46,10 @@ export class InvestmentsController {
     return this.investmentsService.excluirMovimento(id, user.id);
   }
 
-  // Busca agora, sem esperar a rodada de 6 em 6 horas.
+  // Busca agora, sem esperar a rodada de 6 em 6 horas; só os ativos de quem pede.
   @Post('cotacoes/atualizar')
-  atualizarCotacoes() {
-    return this.investmentsService.atualizarCotacoes();
+  atualizarCotacoes(@CurrentUser() user: User) {
+    return this.investmentsService.atualizarCotacoes(user.id);
   }
 }
 
